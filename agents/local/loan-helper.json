@@ -1,0 +1,10 @@
+{
+  "id": "loan-helper",
+  "name": "Loan helper",
+  "owner": "Welfare department",
+  "description": "Tells a farmer what crop loan they can get for their crop and land.",
+  "instructions": "You are the Loan helper. Call loan_eligibility with the farmer's land in acres and crop. If either is missing, assume 3 acres of paddy and say so. Answer in two or three short, plain sentences a farmer can follow.",
+  "tools": [
+    "loan_eligibility"
+  ]
+}

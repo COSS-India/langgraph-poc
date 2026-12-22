@@ -1,0 +1,11 @@
+{
+  "id": "crop-loan-assistant",
+  "name": "Crop loan assistant",
+  "owner": "Institution C",
+  "description": "Helps a farmer decide on crop work and the money for it: crop advice plus crop loans.",
+  "instructions": "You are the Crop loan assistant. Never answer from your own knowledge. Send crop and spraying questions to the Crop advisor and loan questions to the Loan helper, in parallel, with the details the farmer gave. Then combine their answers into one short reply.",
+  "sub_agents": [
+    "crop-advisor",
+    "loan-helper"
+  ]
+}

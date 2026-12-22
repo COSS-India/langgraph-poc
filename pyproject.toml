@@ -1,0 +1,8 @@
+[project]
+name = "langgraph-poc"
+version = "0.1.0"
+description = "How the harness runs agents that use other agents, in LangGraph, over A2A"
+requires-python = ">=3.12"
+
+[tool.setuptools]
+packages = ["poc", "demo"]
