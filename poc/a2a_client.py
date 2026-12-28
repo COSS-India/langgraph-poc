@@ -44,21 +44,25 @@ def _to_update(resp) -> Update:
     return Update("message", resp.message.task_id, text=get_message_text(resp.message))
 
 
-async def stream(url: str, text: str, metadata: Optional[dict] = None) -> AsyncIterator[Update]:
-    """Send one message to the agent at url (A2A SendStreamingMessage) and yield its updates until the task ends."""
+async def stream(url: str, text: str, metadata: Optional[dict] = None,
+                 context_id: Optional[str] = None) -> AsyncIterator[Update]:
+    """Send one message to the agent at url (A2A SendStreamingMessage) and yield its updates until the task ends.
+    Send the same context_id again to continue a conversation; leave it out to start a new one."""
     meta = Struct()
     meta.update(metadata or {})
-    message = Message(message_id=str(uuid.uuid4()), role=Role.ROLE_USER, parts=[Part(text=text)], metadata=meta)
+    message = Message(message_id=str(uuid.uuid4()), role=Role.ROLE_USER, parts=[Part(text=text)], metadata=meta,
+                      context_id=context_id)
     async with httpx.AsyncClient(timeout=TIMEOUT) as http:
         client = await create_client(url, ClientConfig(streaming=True, httpx_client=http))
         async for resp in client.send_message(SendMessageRequest(message=message)):
             yield _to_update(resp)
 
 
-async def ask(url: str, text: str, metadata: Optional[dict] = None) -> tuple[str, str]:
+async def ask(url: str, text: str, metadata: Optional[dict] = None,
+              context_id: Optional[str] = None) -> tuple[str, str]:
     """Send one message and wait for the answer. Returns (answer, task id); raises if the task failed."""
     answer, task_id, failure = "", "", ""
-    async for update in stream(url, text, metadata):
+    async for update in stream(url, text, metadata, context_id):
         task_id = update.task_id or task_id
         if update.kind == "artifact":
             answer = update.text

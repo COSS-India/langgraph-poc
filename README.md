@@ -91,6 +91,17 @@ Run these from a third terminal, in this order.
 | 5 | `.venv/bin/python -m demo.demo scenario q2` | A conversation is running, a new agent is registered, it answers at once, and the process id is unchanged (Q2) |
 | 6 | `.venv/bin/python -m demo.demo scenario q3` | Two parents call the Crop advisor at the same moment: two separate A2A tasks (Q3) |
 
+Two more scenarios show how context is handled:
+
+| Command | What to point out |
+|---|---|
+| `.venv/bin/python -m demo.demo scenario apps` | Two apps call the same Loan helper. The A2A context id keeps their conversations apart, and each app is remembered |
+| `.venv/bin/python -m demo.demo scenario newagent` | App3 registers an agent that uses two existing agents. It passes the details they need, each in its own conversation |
+
+After each scenario a page with its graph opens in the browser. The pages are kept in `flows/`.
+
+Conversations are kept in memory, by agent and context id, and are lost on restart.
+
 Other commands: `card <agent>`, `tasks <agent>`, `register <file.json>`, `health`.
 
 ## How it is built

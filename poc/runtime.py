@@ -8,7 +8,8 @@ already running keeps the version it started with. Sub-agents are tools whose co
 import json
 import re
 import time
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -16,6 +17,8 @@ from langchain_core.tools import BaseTool, StructuredTool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
+from langgraph.store.base import BaseStore
+from langgraph.store.memory import InMemoryStore
 from pydantic import BaseModel, Field
 
 from poc import a2a_client
@@ -76,14 +79,15 @@ class AgentRuntime:
     settings: Settings
     tool_catalog: dict[str, BaseTool]
     skills: dict[str, Skill]
+    memory: BaseStore = field(default_factory=InMemoryStore)  # lost on restart; a PostgresStore would keep it
 
-    async def run(self, spec: AgentSpec, text: str, emit: Emit) -> str:
+    async def run(self, spec: AgentSpec, text: str, emit: Emit, context_id: str) -> str:
         started = time.perf_counter()
         tools = [self.tool_catalog[name] for name in spec.tools]
         if spec.skills:
             tools.append(self._skill_tool(spec.skills))
         for target in spec.sub_agents:
-            sub_agent = await self._sub_agent_tool(target, spec, emit)
+            sub_agent = await self._sub_agent_tool(target, spec, emit, context_id)
             if sub_agent:
                 tools.append(sub_agent)
         model = ChatOpenAI(model=spec.model or self.settings.llm_model, base_url=self.settings.llm_base_url,
@@ -92,7 +96,14 @@ class AgentRuntime:
         built_ms = (time.perf_counter() - started) * 1000
         await emit(f"built {spec.name} v{spec.version} as its own graph, with {len(tools)} tools, in {built_ms:.0f} ms")
 
-        messages = [SystemMessage(self._prompt(spec)), HumanMessage(text)]
+        history = await self._history(spec.id, context_id)
+        await emit(f"conversation {context_id[:8]}: {len(history) // 2} earlier questions remembered")
+        prompt = self._prompt(spec)
+        if history:  # small models otherwise prefer the "if missing, assume ..." default in their instructions
+            prompt += ("\n\nThis conversation has earlier messages. Details the farmer gave there (land, crop, place) "
+                       "still apply: use them, and do not assume a default for them. Call your tools again when the "
+                       "question needs them.")
+        messages = [SystemMessage(prompt), *history, HumanMessage(text)]
         answer = ""
         async for update in graph.astream({"messages": messages}, {"recursion_limit": 4 * self.settings.max_steps},
                                           stream_mode="updates"):
@@ -102,7 +113,24 @@ class AgentRuntime:
                         answer = str(msg.content)  # the model answered: the loop ends after this step
                     else:
                         await self._report(msg, emit)
+        await self._remember(spec.id, context_id, text, answer)
         return answer
+
+    async def _history(self, agent_id: str, context_id: str) -> list:
+        """What this agent remembers of ONE conversation: earlier questions and answers, oldest first.
+        The key is agent + A2A context id, so two apps, or two agents, never see each other's messages."""
+        saved = await self.memory.aget(("conversations", agent_id), context_id)
+        messages = []
+        for turn in saved.value["turns"] if saved else []:
+            messages += [HumanMessage(turn["question"]), AIMessage(turn["answer"])]
+        return messages
+
+    async def _remember(self, agent_id: str, context_id: str, question: str, answer: str) -> None:
+        """Save a finished question and answer. A task that failed is not remembered."""
+        namespace = ("conversations", agent_id)
+        saved = await self.memory.aget(namespace, context_id)
+        turns = saved.value["turns"] if saved else []
+        await self.memory.aput(namespace, context_id, {"turns": [*turns, {"question": question, "answer": answer}]})
 
     async def _report(self, msg, emit: Emit) -> None:
         """Turn one step of the loop into a line of progress."""
@@ -142,7 +170,8 @@ class AgentRuntime:
             coroutine=load_skill, name=LOAD_SKILL, args_schema=SkillRequest,
             description=f"Load the full instructions of one of your skills: {', '.join(names)}.")
 
-    async def _sub_agent_tool(self, target: str, caller: AgentSpec, emit: Emit) -> Optional[BaseTool]:
+    async def _sub_agent_tool(self, target: str, caller: AgentSpec, emit: Emit,
+                              context_id: str) -> Optional[BaseTool]:
         """Another agent, offered to the LLM as a tool. Calling it sends that agent an A2A message.
         An agent whose card cannot be fetched is left out of this task, and the task says so."""
         url = target if target.startswith("http") else self.settings.agent_url(target)
@@ -152,9 +181,13 @@ class AgentRuntime:
             await emit(f"left out {target}: its agent card could not be fetched ({type(exc).__name__})")
             return None
 
+        # The sub-agent gets its own conversation, calculated from ours. The result is always the same for the same
+        # conversation, so the sub-agent also remembers the earlier questions we asked it.
+        sub_context = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{context_id}/{url}"))
+
         async def call_agent(task: str) -> str:
             await emit(f"sends {card.name} an A2A message: {_short(task, 90)}")
-            answer, task_id = await a2a_client.ask(url, task, {"caller": caller.id})
+            answer, task_id = await a2a_client.ask(url, task, {"caller": caller.id}, sub_context)
             await emit(f"{card.name} answered, from its own A2A task {task_id[:8]}")
             return answer
 

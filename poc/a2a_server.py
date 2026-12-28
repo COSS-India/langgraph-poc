@@ -69,7 +69,7 @@ class AgentTaskExecutor(AgentExecutor):
         await updater.start_work()
         self._running[context.task_id] = asyncio.current_task()
         try:
-            answer = await self.runtime.run(spec, context.get_user_input(), progress)
+            answer = await self.runtime.run(spec, context.get_user_input(), progress, context.context_id)
         except asyncio.CancelledError:
             log.info("A2A   %-22s       task %s  cancelled", spec.id, task)
             await updater.cancel()
